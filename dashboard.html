@@ -226,6 +226,7 @@
     <div class="modal-row"><div class="modal-row-label" id="txt-modalBed">床位</div><div class="modal-row-value" id="modalBed">—</div></div>
     <div class="modal-row"><div class="modal-row-label" id="txt-modalSub">細項</div><div class="modal-row-value" id="modalSub">—</div></div>
     <div class="modal-row"><div class="modal-row-label" id="txt-modalBasic">初步處置 BASIC</div><div class="modal-row-value" id="modalBasic">—</div></div>
+    <div class="modal-row"><div class="modal-row-label" id="txt-modalHospital">後送醫院</div><div class="modal-row-value" id="modalHospital">—</div></div>
     <div class="modal-row"><div class="modal-row-label" id="txt-modalTime">檢傷時間</div><div class="modal-row-value" id="modalTime">—</div></div>
     <div class="modal-actions">
       <button class="modal-btn" id="modalLocateBtn">在地圖上定位</button>
@@ -249,6 +250,7 @@
       legendPending: '待疏散（廣播已發送，尚未檢傷）',
       legendDone: '已疏散（檢傷完成）',
       modalBed: '床位', modalSub: '細項', modalBasic: '初步處置 BASIC', modalTime: '檢傷時間',
+      modalHospital: '後送醫院', hospitalPrefix: '🚑 後送：',
       modalLocate: '在地圖上定位',
       notTriaged: '尚未檢傷',
       dash: '—',
@@ -279,6 +281,7 @@
       legendPending: 'Pending (broadcast sent, not yet triaged)',
       legendDone: 'Evacuated (triage complete)',
       modalBed: 'Bed', modalSub: 'Sub-category', modalBasic: 'Initial Care (BASIC)', modalTime: 'Triage Time',
+      modalHospital: 'Transfer Hospital', hospitalPrefix: '🚑 To: ',
       modalLocate: 'Locate on Map',
       notTriaged: 'Not Triaged Yet',
       dash: '—',
@@ -320,6 +323,7 @@
     document.getElementById('txt-modalSub').textContent = dt('modalSub');
     document.getElementById('txt-modalBasic').textContent = dt('modalBasic');
     document.getElementById('txt-modalTime').textContent = dt('modalTime');
+    document.getElementById('txt-modalHospital').textContent = dt('modalHospital');
     document.getElementById('modalLocateBtn').textContent = dt('modalLocate');
     document.getElementById('langBtn').textContent = dt('langBtnLabel');
 
@@ -395,6 +399,28 @@
   function colorForBadge(badgeId) {
     return colorMap[triageColorByBadge[badgeId]] || '#2f81f7';
   }
+
+  // 後送醫院：App 存的是固定中文簡稱或自行輸入的名稱，英文介面時把預設醫院翻成英文
+  // 要跟 App 的 src/hospitals.js 保持一致
+  const HOSPITAL_EN = {
+    '台大': 'NTUH', '北榮': 'Taipei VGH', '亞東': 'Far Eastern', '馬偕': 'MacKay',
+    '三總': 'Tri-Service', '林口長庚': 'Linkou Chang Gung', '新光': 'Shin Kong',
+    '國泰': 'Cathay General', '振興': 'Cheng Hsin', '北醫': 'TMU Hospital',
+    '萬芳': 'Wan Fang', '雙和': 'Shuang Ho',
+  };
+  function hospitalForBadge(badgeId) {
+    const d = triageDataByBadge[badgeId];
+    return d && d.hospital ? String(d.hospital) : '';
+  }
+  function displayHospital(h) {
+    if (!h) return '';
+    return lang === 'en' ? (HOSPITAL_EN[h] || h) : h;
+  }
+  // 自行輸入的醫院名稱會放進 innerHTML，先跳脫特殊字元
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
   function makeIcon(color) {
     return L.divIcon({
       className: '',
@@ -402,20 +428,33 @@
       iconSize: [18, 18], iconAnchor: [9, 9]
     });
   }
+  // 有後送醫院的病人改顯示救護車，外框用檢傷顏色
+  function makeAmbulanceIcon(color) {
+    return L.divIcon({
+      className: '',
+      html: `<div style="width:32px;height:32px;border-radius:50%;background:#fff;border:3px solid ${color};box-shadow:0 0 6px rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;font-size:18px;line-height:1;">🚑</div>`,
+      iconSize: [32, 32], iconAnchor: [16, 16]
+    });
+  }
+  function iconForBadge(badgeId) {
+    const color = colorForBadge(badgeId);
+    return hospitalForBadge(badgeId) ? makeAmbulanceIcon(color) : makeIcon(color);
+  }
   function popupHtml(badgeId, updatedAt) {
     const name = nameForBadge(badgeId);
     const titleLine = name !== badgeId ? `${name}（${badgeId}）` : badgeId;
-    return `<div class="popup-title">${titleLine}</div><div class="popup-sub">${dt('updatedAt')}${updatedAt || dt('dash')}</div>`;
+    const hospital = hospitalForBadge(badgeId);
+    const hospitalLine = hospital ? `<div class="popup-sub">${dt('hospitalPrefix')}${esc(displayHospital(hospital))}</div>` : '';
+    return `<div class="popup-title">${titleLine}</div>${hospitalLine}<div class="popup-sub">${dt('updatedAt')}${updatedAt || dt('dash')}</div>`;
   }
   function upsertMarker(badgeId, lat, lng, updatedAt) {
     locationByBadge[badgeId] = { lat, lng };
     markerCoords[badgeId] = { lat, lng, updatedAt };
-    const color = colorForBadge(badgeId);
     if (markers[badgeId]) {
       markers[badgeId].setLatLng([lat, lng]);
-      markers[badgeId].setIcon(makeIcon(color));
+      markers[badgeId].setIcon(iconForBadge(badgeId));
     } else {
-      markers[badgeId] = L.marker([lat, lng], { icon: makeIcon(color) }).addTo(map);
+      markers[badgeId] = L.marker([lat, lng], { icon: iconForBadge(badgeId) }).addTo(map);
     }
     markers[badgeId].bindPopup(popupHtml(badgeId, updatedAt));
   }
@@ -468,7 +507,8 @@
       const color = colorMap[r.triage_color] || '#666';
       const timeStr = r.timestamp && r.timestamp.toDate ? r.timestamp.toDate().toLocaleTimeString('zh-TW') : '';
       const nameStr = nameForBadge(r.badge_id);
-      item.innerHTML = `<span class="dot" style="background:${color}"></span><span class="patient-badge">${nameStr}</span><span class="patient-time">${timeStr}</span>`;
+      const ambulance = r.hospital ? ' 🚑' : '';
+      item.innerHTML = `<span class="dot" style="background:${color}"></span><span class="patient-badge">${nameStr}${ambulance}</span><span class="patient-time">${timeStr}</span>`;
       item.addEventListener('click', () => openModal(r.badge_id));
       listEl.appendChild(item);
     });
@@ -501,7 +541,9 @@
     document.getElementById('countBlack').textContent = counts.black;
     document.getElementById('totalCount').textContent = counts.red + counts.yellow + counts.green + counts.black;
 
-    Object.keys(markers).forEach((badgeId) => markers[badgeId].setIcon(makeIcon(colorForBadge(badgeId))));
+    // 檢傷顏色或後送醫院有變動時，地圖上的圖示和彈出框都要跟著更新
+    Object.keys(markers).forEach((badgeId) => markers[badgeId].setIcon(iconForBadge(badgeId)));
+    refreshAllMarkerPopups();
 
     renderPatientList(records);
     cachedTriageRecords = records;
@@ -632,6 +674,8 @@
     const basicArr = d && Array.isArray(d.basic_done) ? d.basic_done : [];
     document.getElementById('modalBasic').textContent = basicArr.length > 0 ? basicArr.map(k => dt('basicLabel')[k] || k).join('、') : dt('dash');
 
+    document.getElementById('modalHospital').textContent = displayHospital(hospitalForBadge(badgeId)) || dt('dash');
+
     document.getElementById('modalTime').textContent = d && d.timestamp && d.timestamp.toDate ? d.timestamp.toDate().toLocaleString('zh-TW') : dt('dash');
 
     modalLocateBtn.disabled = !locationByBadge[badgeId];
@@ -657,6 +701,12 @@
     if (!ok) return;
 
     try {
+      // 先發出重置記號，手機的背景定位看到後會自動停止回傳，地圖上的點才不會又跑回來
+      // （要先寫記號再刪定位，避免手機在中間又寫入一筆）
+      await db.collection('drill_control').doc('current').set({
+        reset_at: firebase.firestore.FieldValue.serverTimestamp(),
+      });
+
       const triageSnapshot = await db.collection('triage_records').get();
       const locationSnapshot = await db.collection('device_locations').get();
 
