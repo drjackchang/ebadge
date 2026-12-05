@@ -170,7 +170,7 @@
   .hosp-summary { display: grid; grid-template-columns: 360px 1fr; gap: 18px; margin-bottom: 18px; }
   .hosp-panel { background: var(--panel); border: 1px solid var(--panel-border); border-radius: 14px; padding: 18px; }
   .hosp-panel-title { font-size: 13px; font-weight: 600; color: var(--text-dim); letter-spacing: 0.03em; margin-bottom: 14px; }
-  .hosp-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
+  .hosp-kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 16px; }
   .hosp-kpi { background: #161c25; border-radius: 10px; padding: 10px 12px; }
   .hosp-kpi-num { font-size: 24px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
   .hosp-kpi-label { font-size: 11.5px; color: var(--text-dim); margin-top: 4px; }
@@ -315,9 +315,9 @@
       noTransfer: '目前還沒有後送到醫院的病人',
       kpiTransferred: '後送總人數',
       kpiHospitals: '收治醫院數',
-      kpiRatio: '佔已檢傷比例',
-      donutTitle: '各醫院後送比例',
-      donutCenter: '後送人數',
+      donutTitle: '已後送人數佔病患比例',
+      donutCenter: (done, total) => `已後送 ${done} / ${total} 人`,
+      notTransferred: '未後送',
       legendTitle: '各醫院後送人數',
       personUnit: (n) => `${n} 人`,
       hospCount: (n) => `<b>${n}</b> 人`,
@@ -356,9 +356,9 @@
       noTransfer: 'No patients transferred to hospitals yet',
       kpiTransferred: 'Transferred',
       kpiHospitals: 'Receiving Hospitals',
-      kpiRatio: 'Share of Triaged',
-      donutTitle: 'Share by Hospital',
-      donutCenter: 'transferred',
+      donutTitle: 'Transferred as Share of All Patients',
+      donutCenter: (done, total) => `${done} / ${total} transferred`,
+      notTransferred: 'Not transferred',
       legendTitle: 'Patients per Hospital',
       personUnit: (n) => `${n} pt${n === 1 ? '' : 's'}`,
       hospCount: (n) => `<b>${n}</b> pt${n === 1 ? '' : 's'}`,
@@ -731,26 +731,40 @@
   }
   const TRIAGE_ORDER = ['red', 'yellow', 'green', 'black'];
 
-  function donutSvg(groups, total) {
+  // 分母＝已檢傷病患總數：各醫院一段，未後送的人用灰色補滿；中間顯示已後送佔病患的比例
+  function donutSvg(groups, transferred, patientTotal) {
     const size = 200, cx = 100, cy = 100, R = 72, W = 26;
     const C = 2 * Math.PI * R;
-    const gap = groups.length > 1 ? 2 : 0;
+    const notTransferred = Math.max(patientTotal - transferred, 0);
+    const parts = groups.map((g) => ({
+      count: g.records.length,
+      color: hospitalColor(g.name),
+      label: displayHospital(g.name),
+    }));
+    if (notTransferred > 0) parts.push({ count: notTransferred, color: '#3a4150', label: dt('notTransferred') });
+    const gap = parts.length > 1 ? 2 : 0;
     let offset = 0;
-    const segs = groups.map((g) => {
-      const len = (g.records.length / total) * C;
-      const color = hospitalColor(g.name);
-      const label = `${displayHospital(g.name)}：${dt('personUnit')(g.records.length)}（${pct(g.records.length, total)}）`;
-      const s = `<circle class="seg" cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="${color}" stroke-width="${W}"
-        stroke-dasharray="${Math.max(len - gap, 0.5)} ${C - Math.max(len - gap, 0.5)}"
-        stroke-dashoffset="${-offset}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(label)}</title></circle>`;
+    const segs = parts.map((pt) => {
+      const len = (pt.count / patientTotal) * C;
+      const dash = Math.max(len - gap, 0.5);
+      const tip = `${pt.label}：${dt('personUnit')(pt.count)}（${pct(pt.count, patientTotal)}）`;
+      const s = `<circle class="seg" cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="${pt.color}" stroke-width="${W}"
+        stroke-dasharray="${dash} ${C - dash}" stroke-dashoffset="${-offset}" transform="rotate(-90 ${cx} ${cy})"><title>${esc(tip)}</title></circle>`;
+      // 佔比 ≥ 8% 的扇區直接把百分比標在圓環上（太小的放不下，滑鼠移上去看提示）
+      let txt = '';
+      if (pt.count / patientTotal >= 0.08) {
+        const mid = ((offset + len / 2) / C) * 2 * Math.PI - Math.PI / 2;
+        const tx = cx + R * Math.cos(mid), ty = cy + R * Math.sin(mid);
+        txt = `<text x="${tx.toFixed(1)}" y="${(ty + 4).toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#fff" pointer-events="none">${pct(pt.count, patientTotal)}</text>`;
+      }
       offset += len;
-      return s;
+      return s + txt;
     }).join('');
     return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(dt('donutTitle'))}">
       <circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="#161c25" stroke-width="${W}"></circle>
       ${segs}
-      <text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="34" font-weight="700" fill="#e8ecf1">${total}</text>
-      <text x="${cx}" y="${cy + 26}" text-anchor="middle" font-size="12" fill="#8b96a5">${esc(dt('donutCenter'))}</text>
+      <text x="${cx}" y="${cy + 6}" text-anchor="middle" font-size="30" font-weight="700" fill="#e8ecf1">${pct(transferred, patientTotal)}</text>
+      <text x="${cx}" y="${cy + 26}" text-anchor="middle" font-size="12" fill="#8b96a5">${esc(dt('donutCenter')(transferred, patientTotal))}</text>
     </svg>`;
   }
 
@@ -769,7 +783,7 @@
       .map((name) => ({ name, records: byHosp[name] }))
       .sort((a, b) => b.records.length - a.records.length || a.name.localeCompare(b.name, 'zh-Hant'));
     const transferred = groups.reduce((s, g) => s + g.records.length, 0);
-    const triagedTotal = cachedTriageRecords.length;
+    const patientTotal = cachedTriageRecords.length; // 病患總數＝已檢傷人數（同左側病患清單）
 
     if (transferred === 0) {
       el.innerHTML = `<div class="empty-note">${dt('noTransfer')}</div>`;
@@ -780,17 +794,17 @@
       <div class="hosp-kpis">
         <div class="hosp-kpi"><div class="hosp-kpi-num">${transferred}</div><div class="hosp-kpi-label">${dt('kpiTransferred')}</div></div>
         <div class="hosp-kpi"><div class="hosp-kpi-num">${groups.length}</div><div class="hosp-kpi-label">${dt('kpiHospitals')}</div></div>
-        <div class="hosp-kpi"><div class="hosp-kpi-num">${pct(transferred, triagedTotal)}</div><div class="hosp-kpi-label">${dt('kpiRatio')}</div></div>
       </div>`;
 
     const legendRows = groups.map((g) => {
       const color = hospitalColor(g.name);
-      const p = pct(g.records.length, transferred);
+      // 長條只表示人數多寡（以最多的那家為滿格），不另外標百分比
+      const w = `${(g.records.length / groups[0].records.length) * 100}%`;
       return `<div class="hosp-legend-row">
         <span class="dot" style="background:${color}"></span>
         <span class="hosp-legend-name" title="${esc(displayHospital(g.name))}">${esc(displayHospital(g.name))}</span>
-        <div class="hosp-legend-bar"><div class="hosp-legend-fill" style="width:${p};background:${color}"></div></div>
-        <span class="hosp-legend-count">${g.records.length}<small>${p}</small></span>
+        <div class="hosp-legend-bar"><div class="hosp-legend-fill" style="width:${w};background:${color}"></div></div>
+        <span class="hosp-legend-count">${dt('personUnit')(g.records.length)}</span>
       </div>`;
     }).join('');
 
@@ -821,7 +835,7 @@
       return `<div class="hosp-card" style="border-top-color:${color}">
         <div class="hosp-card-head">
           <div class="hosp-card-name">🏥 ${esc(displayHospital(g.name))}</div>
-          <div class="hosp-card-count">${dt('hospCount')(n)} · ${pct(n, transferred)}</div>
+          <div class="hosp-card-count">${dt('hospCount')(n)}</div>
         </div>
         <div class="triage-stack">${stack}</div>
         <div class="triage-stack-legend">${stackLegend}</div>
@@ -834,7 +848,7 @@
         <div class="hosp-panel">
           <div class="hosp-panel-title">${dt('donutTitle')}</div>
           ${kpis}
-          <div class="donut-wrap">${donutSvg(groups, transferred)}</div>
+          <div class="donut-wrap">${donutSvg(groups, transferred, patientTotal)}</div>
         </div>
         <div class="hosp-panel">
           <div class="hosp-panel-title">${dt('legendTitle')}</div>
